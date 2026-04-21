@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>실시간 관광 통계 대시보드</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .card { background: white; border-radius: 1rem; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); transition: transform 0.2s; }
+        .card:hover { transform: translateY(-2px); }
+        .loader { border-top-color: #3b82f6; animation: spinner 1.5s linear infinite; }
+        @keyframes spinner { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <header class="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+                <h1 class="text-3xl font-bold text-gray-800 flex items-center gap-2">
+                    <i class="fa-solid fa-chart-line text-blue-600"></i>
+                    실시간 국가별 방문객 대시보드
+                </h1>
+                <p class="text-gray-500 mt-1">구글 스프레드시트 기반 자동 업데이트 통계</p>
+            </div>
+            <div id="last-update" class="text-sm text-gray-400 bg-white px-4 py-2 rounded-full shadow-sm">
+                데이터 불러오는 중...
+            </div>
+        </header>
+
+        <!-- Loading State -->
+        <div id="loading" class="fixed inset-0 bg-white bg-opacity-80 z-50 flex flex-col items-center justify-center">
+            <div class="loader w-12 h-12 border-4 border-gray-200 rounded-full mb-4"></div>
+            <p class="text-gray-600 font-medium">데이터를 분석하고 있습니다...</p>
+        </div>
+
+        <!-- Top KPIs -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <div class="card p-6 border-l-4 border-blue-500">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 font-medium">최신 월 총합</p>
+                        <h3 id="total-latest" class="text-2xl font-bold text-gray-800">-</h3>
+                    </div>
+                    <div class="bg-blue-100 p-3 rounded-lg"><i class="fa-solid fa-users text-blue-600"></i></div>
+                </div>
+            </div>
+            <div class="card p-6 border-l-4 border-red-500">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 font-medium">최대 방문국 (최신)</p>
+                        <h3 id="top-country" class="text-2xl font-bold text-gray-800">-</h3>
+                    </div>
+                    <div class="bg-red-100 p-3 rounded-lg"><i class="fa-solid fa-crown text-red-600"></i></div>
+                </div>
+            </div>
+            <div class="card p-6 border-l-4 border-green-500">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 font-medium">전월 대비 증감</p>
+                        <h3 id="growth-rate" class="text-2xl font-bold text-gray-800">-</h3>
+                    </div>
+                    <div class="bg-green-100 p-3 rounded-lg"><i class="fa-solid fa-arrow-trend-up text-green-600"></i></div>
+                </div>
+            </div>
+            <div class="card p-6 border-l-4 border-purple-500">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 font-medium">데이터 포인트</p>
+                        <h3 id="data-count" class="text-2xl font-bold text-gray-800">-</h3>
+                    </div>
+                    <div class="bg-purple-100 p-3 rounded-lg"><i class="fa-solid fa-database text-purple-600"></i></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Charts -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-8">
+            <!-- Time Series Chart -->
+            <div class="card p-6 lg:col-span-2">
+                <h4 class="text-lg font-bold mb-4 flex items-center gap-2">
+                    <i class="fa-solid fa-chart-area text-blue-500"></i> 주요 국가 방문 추이
+                </h4>
+                <div class="h-[400px]">
+                    <canvas id="timeSeriesChart"></canvas>
+                </div>
+            </div>
+            <!-- Pie Chart -->
+            <div class="card p-6">
+                <h4 class="text-lg font-bold mb-4 flex items-center gap-2">
+                    <i class="fa-solid fa-chart-pie text-pink-500"></i> 최신월 방문 비중
+                </h4>
+                <div class="h-[400px] flex items-center">
+                    <canvas id="pieChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Secondary Charts -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div class="card p-6">
+                <h4 class="text-lg font-bold mb-4">국가별 누적 합계 (Top 5)</h4>
+                <canvas id="barChart"></canvas>
+            </div>
+            <div class="card p-6 overflow-hidden">
+                <h4 class="text-lg font-bold mb-4">최신 데이터 리스트</h4>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm">
+                        <thead class="bg-gray-50 text-gray-600 uppercase text-xs">
+                            <tr>
+                                <th class="px-4 py-2">연월</th>
+                                <th class="px-4 py-2 text-right">중국</th>
+                                <th class="px-4 py-2 text-right">일본</th>
+                                <th class="px-4 py-2 text-right">미국</th>
+                            </tr>
+                        </thead>
+                        <tbody id="data-table-body" class="divide-y divide-gray-100">
+                            <!-- Rows injected by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRO7jdtvJ25gHqlgDtLbjJouz1_SgCl1Ar3QBBksIaErkPIuywpVL6XHcBqWq8rGhHOn7A82FEVzFgn/pub?output=csv';
+        
+        let charts = {};
+
+        async function fetchData() {
+            return new Promise((resolve, reject) => {
+                Papa.parse(SHEET_URL, {
+                    download: true,
+                    header: true,
+                    dynamicTyping: true,
+                    complete: (results) => resolve(results.data),
+                    error: (error) => reject(error)
+                });
+            });
+        }
+
+        function updateDashboard(data) {
+            // 빈 데이터 제거
+            const cleanData = data.filter(row => row.해당연월_년 && row.해당연월_월);
+            const countries = ['일본', '중국', '홍콩', '대만', '싱가폴', '말레이시아', '인도네시아', '베트남', '아시아 기타', '미국', '서구 기타', '태국'];
+            
+            // 최신 데이터 분석
+            const latest = cleanData[cleanData.length - 1];
+            const previous = cleanData[cleanData.length - 2];
+            const labels = cleanData.map(row => `${row.해당연월_년}.${String(row.해당연월_월).padStart(2, '0')}`);
+
+            // KPI 업데이트
+            const totalLatest = countries.reduce((sum, c) => sum + (latest[c] || 0), 0);
+            const totalPrev = countries.reduce((sum, c) => sum + (previous[c] || 0), 0);
+            const growth = ((totalLatest - totalPrev) / totalPrev * 100).toFixed(1);
+            
+            document.getElementById('total-latest').textContent = totalLatest.toLocaleString() + '명';
+            document.getElementById('growth-rate').textContent = (growth > 0 ? '+' : '') + growth + '%';
+            document.getElementById('data-count').textContent = cleanData.length + '개월';
+            document.getElementById('last-update').innerHTML = `<i class="fa-solid fa-clock"></i> 업데이트: ${new Date().toLocaleTimeString()}`;
+
+            let topC = countries[0];
+            countries.forEach(c => { if(latest[c] > latest[topC]) topC = c; });
+            document.getElementById('top-country').textContent = topC;
+
+            // 시계열 차트
+            renderTimeSeries(labels, cleanData, countries.slice(0, 5));
+            // 파이 차트 (비중)
+            renderPieChart(countries, latest);
+            // 바 차트 (누적 상위 5)
+            renderBarChart(countries, cleanData);
+            // 테이블 업데이트
+            renderTable(cleanData);
+
+            document.getElementById('loading').classList.add('hidden');
+        }
+
+        function renderTimeSeries(labels, data, selectedCountries) {
+            const ctx = document.getElementById('timeSeriesChart').getContext('2d');
+            if (charts.timeSeries) charts.timeSeries.destroy();
+
+            const datasets = selectedCountries.map((c, i) => ({
+                label: c,
+                data: data.map(row => row[c]),
+                borderColor: `hsl(${i * 60}, 70%, 50%)`,
+                backgroundColor: `hsl(${i * 60}, 70%, 50%, 0.1)`,
+                fill: true,
+                tension: 0.4
+            }));
+
+            charts.timeSeries = new Chart(ctx, {
+                type: 'line',
+                data: { labels, datasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom' } },
+                    scales: { y: { beginAtZero: true, grid: { color: '#f1f5f9' } } }
+                }
+            });
+        }
+
+        function renderPieChart(countries, latest) {
+            const ctx = document.getElementById('pieChart').getContext('2d');
+            if (charts.pie) charts.pie.destroy();
+
+            const values = countries.map(c => latest[c] || 0);
+            
+            charts.pie = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: countries,
+                    datasets: [{
+                        data: values,
+                        backgroundColor: [
+                            '#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', 
+                            '#ec4899', '#06b6d4', '#f97316', '#64748b', '#1e293b',
+                            '#d946ef', '#14b8a6'
+                        ]
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } }
+                }
+            });
+        }
+
+        function renderBarChart(countries, data) {
+            const ctx = document.getElementById('barChart').getContext('2d');
+            if (charts.bar) charts.bar.destroy();
+
+            const sums = countries.map(c => ({
+                name: c,
+                total: data.reduce((s, row) => s + (row[c] || 0), 0)
+            })).sort((a, b) => b.total - a.total).slice(0, 5);
+
+            charts.bar = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: sums.map(s => s.name),
+                    datasets: [{
+                        label: '누적 방문자',
+                        data: sums.map(s => s.total),
+                        backgroundColor: '#3b82f6',
+                        borderRadius: 8
+                    }]
+                }
+            });
+        }
+
+        function renderTable(data) {
+            const container = document.getElementById('data-table-body');
+            container.innerHTML = '';
+            // 최신 5개 데이터만 표시
+            data.slice().reverse().slice(0, 5).forEach(row => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="px-4 py-3 font-medium">${row.해당연월_년}.${row.해당연월_월}</td>
+                    <td class="px-4 py-3 text-right">${(row.중국 || 0).toLocaleString()}</td>
+                    <td class="px-4 py-3 text-right">${(row.일본 || 0).toLocaleString()}</td>
+                    <td class="px-4 py-3 text-right">${(row.미국 || 0).toLocaleString()}</td>
+                `;
+                container.appendChild(tr);
+            });
+        }
+
+        // 초기 실행 및 1분마다 갱신
+        async function init() {
+            try {
+                const data = await fetchData();
+                updateDashboard(data);
+            } catch (err) {
+                console.error("데이터 로드 실패:", err);
+                document.getElementById('loading').innerHTML = `<p class='text-red-500'>데이터를 불러오는 데 실패했습니다.</p>`;
+            }
+        }
+
+        window.onload = () => {
+            init();
+            setInterval(init, 60000); // 1분 간격 새로고침
+        };
+    </script>
+</body>
+</html>
